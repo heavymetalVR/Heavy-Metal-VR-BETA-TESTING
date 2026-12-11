@@ -1,0 +1,901 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Heavy Metal Arenas VR — Menu Gun Shop &amp; 2P WebXR</title>
+  <style>
+    body {
+      margin: 0;
+      background: #090806;
+      color: #f4e8a4;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      text-align: center;
+      padding: 16px;
+      box-sizing: border-box;
+    }
+    #panel {
+      max-width: 520px;
+      width: 100%;
+      padding: 18px;
+      background: rgba(18, 16, 10, 0.95);
+      border: 1px solid #6b5f29;
+      border-radius: 12px;
+      margin-bottom: 14px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.3rem; }
+    p { margin: 5px 0; font-size: 0.88rem; line-height: 1.35; color: #dfd6a2; }
+    .section-title {
+      margin-top: 12px;
+      font-size: 0.82rem;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      color: #c7b458;
+      font-weight: 700;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+      margin-top: 8px;
+    }
+    button.btn {
+      background: #262212;
+      color: #f4e8a4;
+      border: 1px solid #8a7a34;
+      border-radius: 8px;
+      padding: 8px 11px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.btn.active {
+      background: #8a7a34;
+      color: #110f08;
+    }
+    button.btn.locked {
+      opacity: 0.85;
+      border-style: dashed;
+    }
+    input.code-input {
+      width: 105px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid #8a7a34;
+      background: #14120a;
+      color: #f4e8a4;
+      font-size: 0.92rem;
+      text-transform: uppercase;
+      text-align: center;
+      letter-spacing: 2px;
+    }
+    .status-line {
+      margin-top: 8px;
+      font-size: 0.84rem;
+      color: #b7d98c;
+      min-height: 1.2em;
+    }
+    .pts-badge {
+      display: inline-block;
+      margin-top: 4px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #2a2410;
+      border: 1px solid #8a7a34;
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: #ffe57f;
+    }
+  </style>
+</head>
+<body>
+  <div id="panel">
+    <h1>HEAVY METAL ARENAS VR</h1>
+    <div class="pts-badge" id="pts-display">Credits: 0</div>
+    <p><strong>Swing Arms (No Grip):</strong> Move &amp; Jump &nbsp;|&nbsp; <strong>A/X:</strong> Toggle Move &nbsp;|&nbsp; <strong>B/Y:</strong> Cycle Unlocked Gun</p>
+    <p><strong>Right Trigger:</strong> Fire (Loud Audio + Bright Muzzle Flash)</p>
+
+    <div class="section-title">Gun Menu (Buy &amp; Equip)</div>
+    <div class="row" id="gun-menu"></div>
+
+    <div class="section-title">Arenas</div>
+    <div class="row">
+      <button class="btn active" data-map="bedroom">Bedroom</button>
+      <button class="btn" data-map="house">Full House Fight</button>
+      <button class="btn" data-map="museum">Museum Fight</button>
+    </div>
+
+    <div class="section-title">2-Player Room Co-op</div>
+    <div class="row">
+      <button class="btn" id="host-btn">Host Room</button>
+      <input class="code-input" id="room-code-input" maxlength="5" placeholder="CODE" />
+      <button class="btn" id="join-btn">Join Room</button>
+    </div>
+    <div class="status-line" id="net-status">Solo mode — Host or Join with a 5-letter room code for 2P co-op.</div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+    // --- SAVE DATA & GUN SHOP STATE ---
+    const SAVE_KEY = 'heavy_metal_vr_save_v1';
+    const gunCatalog = [
+      { id: 'pistol', name: 'Heavy Pistol', cost: 0, muzzleZ: -0.24, cooldown: 165, recoilPos: 0.065, recoilPitch: 0.17, lagPos: 32, lagRot: 20, flashIntensity: 19, flashTime: 0.05, baseFreq: 220, echoSec: 0.75 },
+      { id: 'revolver', name: 'Heavy Revolver', cost: 150, muzzleZ: -0.38, cooldown: 360, recoilPos: 0.12, recoilPitch: 0.36, lagPos: 28, lagRot: 18, flashIntensity: 26, flashTime: 0.065, baseFreq: 190, echoSec: 1.05 },
+      { id: 'rifle', name: 'Heavy Rifle', cost: 300, muzzleZ: -0.7, cooldown: 230, recoilPos: 0.095, recoilPitch: 0.24, lagPos: 24, lagRot: 15, flashIntensity: 24, flashTime: 0.06, baseFreq: 150, echoSec: 0.95 }
+    ];
+
+    let saveState = {
+      credits: 150,
+      unlocked: ['pistol'],
+      equipped: 'pistol'
+    };
+
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.credits === 'number') saveState.credits = parsed.credits;
+        if (Array.isArray(parsed.unlocked) && parsed.unlocked.length > 0) saveState.unlocked = parsed.unlocked;
+        if (typeof parsed.equipped === 'string') saveState.equipped = parsed.equipped;
+      }
+    } catch (_) {}
+
+    function persistSave() {
+      try {
+        localStorage.setItem(SAVE_KEY, JSON.stringify(saveState));
+      } catch (_) {}
+    }
+
+    // --- SCENE & RENDERER ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x070705);
+    scene.fog = new THREE.FogExp2(0x070705, 0.065);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 70);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.xr.enabled = true;
+    document.body.appendChild(renderer.domElement);
+    document.body.appendChild(VRButton.createButton(renderer));
+
+    const playerRig = new THREE.Group();
+    playerRig.position.set(0, 0, 3);
+    playerRig.add(camera);
+    scene.add(playerRig);
+
+    // --- PROCEDURAL TEXTURES ---
+    function makeTex(bg, stripe, accent, rx = 6, ry = 2) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillStyle = stripe;
+      for (let x = 0; x < 256; x += 32) ctx.fillRect(x, 0, 10, 256);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 3;
+      for (let y = 16; y < 256; y += 64) {
+        for (let x = 16; x < 256; x += 64) ctx.strokeRect(x, y, 22, 28);
+      }
+      const t = new THREE.CanvasTexture(c);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(rx, ry);
+      return t;
+    }
+
+    const bedroomWallMat = new THREE.MeshStandardMaterial({ map: makeTex('#3b4259', '#31374b', '#525c7a', 5, 2), roughness: 0.85 });
+    const bedroomFloorMat = new THREE.MeshStandardMaterial({ color: 0x4f3522, roughness: 0.75 });
+    const houseWallMat = new THREE.MeshStandardMaterial({ map: makeTex('#8c7d5b', '#7a6c4e', '#61553c', 7, 2), roughness: 0.85 });
+    const houseFloorMat = new THREE.MeshStandardMaterial({ color: 0x5c4028, roughness: 0.7 });
+    const museumWallMat = new THREE.MeshStandardMaterial({ map: makeTex('#cfc8b8', '#bdb5a4', '#9c9382', 8, 2), roughness: 0.8 });
+    const museumFloorMat = new THREE.MeshStandardMaterial({ color: 0x6e685f, roughness: 0.55 });
+    const propWoodMat = new THREE.MeshStandardMaterial({ color: 0x3b2616, roughness: 0.8 });
+    const propFabricMat = new THREE.MeshStandardMaterial({ color: 0x283244, roughness: 0.9 });
+    const propStoneMat = new THREE.MeshStandardMaterial({ color: 0x494640, roughness: 0.75 });
+
+    // --- HORROR ENTITY ---
+    const entityGroup = new THREE.Group();
+    const entityBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.3, 2.55, 12),
+      new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.9 })
+    );
+    entityBody.position.y = 1.28;
+    entityGroup.add(entityBody);
+
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff1919 });
+    const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 8), eyeMat);
+    leftEye.position.set(-0.08, 2.3, 0.24);
+    const rightEye = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 8), eyeMat);
+    rightEye.position.set(0.08, 2.3, 0.24);
+    entityGroup.add(leftEye, rightEye);
+    scene.add(entityGroup);
+
+    let entityTarget = new THREE.Vector3(0, 0, -10);
+    let entityStunTimer = 0;
+
+    // --- REMOTE CO-OP PLAYER AVATAR ---
+    const remotePlayerGroup = new THREE.Group();
+    remotePlayerGroup.visible = false;
+    const remoteHead = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.24, 0.24),
+      new THREE.MeshStandardMaterial({ color: 0x4b89dc, roughness: 0.5 })
+    );
+    const remoteHandL = new THREE.Mesh(
+      new THREE.SphereGeometry(0.07, 12, 12),
+      new THREE.MeshStandardMaterial({ color: 0x3568ad, roughness: 0.6 })
+    );
+    const remoteHandR = new THREE.Mesh(
+      new THREE.SphereGeometry(0.07, 12, 12),
+      new THREE.MeshStandardMaterial({ color: 0x3568ad, roughness: 0.6 })
+    );
+    const remoteFlash = new THREE.PointLight(0xffaa33, 0, 22);
+    remoteHandR.add(remoteFlash);
+    remotePlayerGroup.add(remoteHead, remoteHandL, remoteHandR);
+    scene.add(remotePlayerGroup);
+
+    let remoteFlashTimer = 0;
+
+    // --- ARENA BUILDER ---
+    const arenaGroup = new THREE.Group();
+    scene.add(arenaGroup);
+
+    let colliders = [];
+    let currentMap = 'bedroom';
+
+    function addBox(x, z, w, d, h, mat, isCollider = true) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, h / 2, z);
+      arenaGroup.add(m);
+      if (isCollider) {
+        colliders.push({
+          minX: x - w / 2 - 0.35,
+          maxX: x + w / 2 + 0.35,
+          minZ: z - d / 2 - 0.35,
+          maxZ: z + d / 2 + 0.35
+        });
+      }
+      return m;
+    }
+
+    function addCylinder(x, z, rTop, rBot, h, mat, isCollider = true) {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, h, 14), mat);
+      m.position.set(x, h / 2, z);
+      arenaGroup.add(m);
+      if (isCollider) {
+        colliders.push({
+          minX: x - rBot - 0.35,
+          maxX: x + rBot + 0.35,
+          minZ: z - rBot - 0.35,
+          maxZ: z + rBot + 0.35
+        });
+      }
+      return m;
+    }
+
+    function addLight(x, y, z, color, intensity, dist) {
+      const pt = new THREE.PointLight(color, intensity, dist);
+      pt.position.set(x, y, z);
+      arenaGroup.add(pt);
+    }
+
+    function clearArena() {
+      while (arenaGroup.children.length > 0) {
+        arenaGroup.remove(arenaGroup.children[0]);
+      }
+      colliders = [];
+    }
+
+    function buildMap(name, syncToPeer = true) {
+      currentMap = name;
+      document.querySelectorAll('button.btn[data-map]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.map === name);
+      });
+      clearArena();
+
+      const ambient = new THREE.AmbientLight(0x3a3526, 0.5);
+      arenaGroup.add(ambient);
+
+      if (name === 'bedroom') {
+        scene.background = new THREE.Color(0x07070a);
+        scene.fog = new THREE.FogExp2(0x07070a, 0.075);
+
+        const floor = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), bedroomFloorMat);
+        floor.rotation.x = -Math.PI / 2;
+        arenaGroup.add(floor);
+
+        addBox(0, -7, 14, 0.4, 3.2, bedroomWallMat);
+        addBox(0, 7, 14, 0.4, 3.2, bedroomWallMat);
+        addBox(-7, 0, 0.4, 14, 3.2, bedroomWallMat);
+        addBox(7, 0, 0.4, 14, 3.2, bedroomWallMat);
+
+        addBox(-3.5, -3.5, 2.4, 3.0, 0.55, propFabricMat);
+        addBox(-3.5, -4.9, 2.5, 0.25, 1.25, propWoodMat);
+        addBox(-1.6, -4.4, 0.8, 0.8, 0.7, propWoodMat);
+        addBox(4.5, -4.5, 2.4, 0.9, 1.1, propWoodMat);
+        addBox(4.5, 2.5, 1.2, 2.2, 0.85, propWoodMat);
+
+        addLight(-1.6, 1.3, -4.4, 0xffb36b, 1.5, 8);
+        addLight(2.0, 2.8, 1.5, 0x9bb4ff, 1.0, 9);
+
+        playerRig.position.set(2.5, 0, 4.5);
+        entityGroup.position.set(-3.5, 0, -1.5);
+      } else if (name === 'house') {
+        scene.background = new THREE.Color(0x080604);
+        scene.fog = new THREE.FogExp2(0x080604, 0.065);
+
+        const floor = new THREE.Mesh(new THREE.PlaneGeometry(34, 34), houseFloorMat);
+        floor.rotation.x = -Math.PI / 2;
+        arenaGroup.add(floor);
+
+        addBox(0, -13, 26, 0.4, 3.4, houseWallMat);
+        addBox(0, 13, 26, 0.4, 3.4, houseWallMat);
+        addBox(-13, 0, 0.4, 26, 3.4, houseWallMat);
+        addBox(13, 0, 0.4, 26, 3.4, houseWallMat);
+
+        addBox(-7.5, -2, 10.5, 0.4, 3.4, houseWallMat);
+        addBox(7.5, -2, 10.5, 0.4, 3.4, houseWallMat);
+        addBox(-2, 5.5, 0.4, 14.5, 3.4, houseWallMat);
+
+        addBox(-7, 8, 3.4, 1.2, 0.85, propFabricMat);
+        addBox(6, 7, 2.8, 1.5, 0.9, propWoodMat);
+        addBox(6, -7, 3.2, 1.2, 1.0, propWoodMat);
+
+        addLight(-6, 3.0, -7, 0xffcf87, 1.4, 11);
+        addLight(6, 3.0, -7, 0xffcf87, 1.4, 11);
+        addLight(-6, 3.0, 6, 0xffc278, 1.3, 11);
+        addLight(6, 3.0, 6, 0xffc278, 1.3, 11);
+
+        playerRig.position.set(0, 0, 9.5);
+        entityGroup.position.set(-8, 0, -8);
+      } else if (name === 'museum') {
+        scene.background = new THREE.Color(0x060607);
+        scene.fog = new THREE.FogExp2(0x060607, 0.055);
+
+        const floor = new THREE.Mesh(new THREE.PlaneGeometry(44, 44), museumFloorMat);
+        floor.rotation.x = -Math.PI / 2;
+        arenaGroup.add(floor);
+
+        addBox(0, -17, 34, 0.5, 4.5, museumWallMat);
+        addBox(0, 17, 34, 0.5, 4.5, museumWallMat);
+        addBox(-17, 0, 0.5, 34, 4.5, museumWallMat);
+        addBox(17, 0, 0.5, 34, 4.5, museumWallMat);
+
+        addBox(-6, 0, 8, 0.5, 4.2, museumWallMat);
+        addBox(6, 0, 8, 0.5, 4.2, museumWallMat);
+
+        addBox(-9, -8, 1.8, 1.8, 1.1, propStoneMat);
+        addBox(9, -8, 1.8, 1.8, 1.1, propStoneMat);
+        addBox(-9, 9, 1.8, 1.8, 1.1, propStoneMat);
+        addBox(9, 9, 1.8, 1.8, 1.1, propStoneMat);
+
+        addCylinder(-5, -13, 0.55, 0.6, 4.4, propStoneMat);
+        addCylinder(5, -13, 0.55, 0.6, 4.4, propStoneMat);
+        addCylinder(-5, 13, 0.55, 0.6, 4.4, propStoneMat);
+        addCylinder(5, 13, 0.55, 0.6, 4.4, propStoneMat);
+
+        addLight(0, 4.0, -9, 0xfff3d6, 1.5, 14);
+        addLight(0, 4.0, 9, 0xfff3d6, 1.5, 14);
+        addLight(-11, 4.0, 0, 0xdbe8ff, 1.3, 13);
+        addLight(11, 4.0, 0, 0xdbe8ff, 1.3, 13);
+
+        playerRig.position.set(0, 0, 13);
+        entityGroup.position.set(0, 0, -13);
+      }
+
+      entityTarget.copy(entityGroup.position);
+
+      if (syncToPeer) {
+        sendPeerData({ type: 'map', map: name });
+      }
+    }
+
+    // --- CONTROLLERS & WEAPON MESHES ---
+    const controller0 = renderer.xr.getController(0);
+    const controller1 = renderer.xr.getController(1);
+    playerRig.add(controller0);
+    playerRig.add(controller1);
+
+    const leftHandMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.07, 16, 16),
+      new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.7 })
+    );
+    controller0.add(leftHandMesh);
+
+    const gunPivot = new THREE.Group();
+    scene.add(gunPivot);
+
+    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x181a1d, metalness: 0.85, roughness: 0.32 });
+    const steelMetal = new THREE.MeshStandardMaterial({ color: 0x5c6066, metalness: 0.9, roughness: 0.28 });
+    const gripMat = new THREE.MeshStandardMaterial({ color: 0x2c1b10, roughness: 0.8 });
+
+    const pistolGroup = new THREE.Group();
+    pistolGroup.add(
+      Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.052, 0.24), darkMetal), { position: new THREE.Vector3(0, 0.025, -0.08) }),
+      Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.11, 0.055), gripMat), { rotation: new THREE.Euler(-0.25, 0, 0), position: new THREE.Vector3(0, -0.04, 0.02) })
+    );
+
+    const revolverGroup = new THREE.Group();
+    revolverGroup.add(
+      Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.11, 12), steelMetal), { rotation: new THREE.Euler(Math.PI / 2, 0, 0), position: new THREE.Vector3(0, 0.02, -0.04) }),
+      Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.032, 0.26), steelMetal), { position: new THREE.Vector3(0, 0.03, -0.22) }),
+      Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.11, 0.055), gripMat), { rotation: new THREE.Euler(-0.35, 0, 0), position: new THREE.Vector3(0, -0.045, 0.04) })
+    );
+
+    const rifleGroup = new THREE.Group();
+    rifleGroup.add(
+      Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.11, 0.44), darkMetal), { position: new THREE.Vector3(0, 0.02, -0.05) }),
+      Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, 0.46, 12), darkMetal), { rotation: new THREE.Euler(Math.PI / 2, 0, 0), position: new THREE.Vector3(0, 0.03, -0.45) }),
+      Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.12, 0.25), gripMat), { position: new THREE.Vector3(0, -0.02, 0.26) }),
+      Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.05, 0.14), darkMetal), { position: new THREE.Vector3(0, 0.09, -0.06) })
+    );
+
+    const meshById = { pistol: pistolGroup, revolver: revolverGroup, rifle: rifleGroup };
+    gunPivot.add(pistolGroup, revolverGroup, rifleGroup);
+
+    const muzzleLight = new THREE.PointLight(0xffaa33, 0, 28);
+    gunPivot.add(muzzleLight);
+
+    const muzzleFlashMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.12, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0xffe07d })
+    );
+    muzzleFlashMesh.visible = false;
+    gunPivot.add(muzzleFlashMesh);
+
+    const weapons = gunCatalog.map((item) => ({ ...item, group: meshById[item.id] }));
+
+    function getActiveWeapon() {
+      const found = weapons.find((w) => w.id === saveState.equipped && saveState.unlocked.includes(w.id));
+      return found || weapons[0];
+    }
+
+    function applyEquippedWeaponVisuals() {
+      const active = getActiveWeapon();
+      saveState.equipped = active.id;
+      weapons.forEach((w) => { w.group.visible = w.id === active.id; });
+      muzzleLight.position.set(0, 0.03, active.muzzleZ);
+      muzzleFlashMesh.position.set(0, 0.03, active.muzzleZ + 0.02);
+      persistSave();
+      renderGunMenu();
+    }
+
+    function buyOrEquipGun(gunId) {
+      const gun = weapons.find((w) => w.id === gunId);
+      if (!gun) return;
+      if (saveState.unlocked.includes(gun.id)) {
+        saveState.equipped = gun.id;
+        applyEquippedWeaponVisuals();
+      } else if (saveState.credits >= gun.cost) {
+        saveState.credits -= gun.cost;
+        saveState.unlocked.push(gun.id);
+        saveState.equipped = gun.id;
+        applyEquippedWeaponVisuals();
+      }
+    }
+
+    function cycleUnlockedGun() {
+      const owned = weapons.filter((w) => saveState.unlocked.includes(w.id));
+      if (owned.length <= 1) return;
+      const idx = owned.findIndex((w) => w.id === saveState.equipped);
+      const next = owned[(idx + 1) % owned.length];
+      saveState.equipped = next.id;
+      applyEquippedWeaponVisuals();
+    }
+
+    const ptsDisplay = document.getElementById('pts-display');
+    const gunMenuEl = document.getElementById('gun-menu');
+
+    function renderGunMenu() {
+      ptsDisplay.textContent = `Credits: ${saveState.credits}`;
+      gunMenuEl.innerHTML = '';
+      weapons.forEach((w) => {
+        const isOwned = saveState.unlocked.includes(w.id);
+        const isEquipped = isOwned && saveState.equipped === w.id;
+        const canAfford = !isOwned && saveState.credits >= w.cost;
+
+        const btn = document.createElement('button');
+        btn.className = 'btn' + (isEquipped ? ' active' : '') + (!isOwned ? ' locked' : '');
+        if (isEquipped) {
+          btn.textContent = `${w.name} (Equipped)`;
+        } else if (isOwned) {
+          btn.textContent = `Equip ${w.name}`;
+        } else {
+          btn.textContent = `Buy ${w.name} (${w.cost} cr)`;
+          btn.disabled = !canAfford;
+        }
+        btn.addEventListener('click', () => buyOrEquipGun(w.id));
+        gunMenuEl.appendChild(btn);
+      });
+    }
+
+    function awardCredits(amount) {
+      saveState.credits += amount;
+      persistSave();
+      renderGunMenu();
+    }
+
+    renderGunMenu();
+    applyEquippedWeaponVisuals();
+
+    // --- LOUD SYNTHESIZED GUNSHOT AUDIO ---
+    let audioCtx = null;
+    function playGunshotSound(w, volumeScale = 1.0) {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+
+      const now = audioCtx.currentTime;
+
+      const osc = audioCtx.createOscillator();
+      const oscGain = audioCtx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(w.baseFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(26, now + 0.24);
+      oscGain.gain.setValueAtTime(1.05 * volumeScale, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      osc.connect(oscGain);
+      oscGain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.26);
+
+      const len = Math.floor(audioCtx.sampleRate * w.echoSec);
+      const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (audioCtx.sampleRate * 0.15));
+      }
+
+      const noise = audioCtx.createBufferSource();
+      noise.buffer = buf;
+
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(3600, now);
+      filter.frequency.exponentialRampToValueAtTime(320, now + w.echoSec * 0.95);
+
+      const nGain = audioCtx.createGain();
+      nGain.gain.setValueAtTime(1.25 * volumeScale, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + w.echoSec);
+
+      noise.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(audioCtx.destination);
+      noise.start(now);
+    }
+
+    // --- PEERJS 2-PLAYER ROOM CODE MULTIPLAYER ---
+    let peer = null;
+    let conn = null;
+    const statusEl = document.getElementById('net-status');
+    const codeInput = document.getElementById('room-code-input');
+
+    function randomCode() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let out = '';
+      for (let i = 0; i < 5; i++) out += chars[Math.floor(Math.random() * chars.length)];
+      return out;
+    }
+
+    function sendPeerData(payload) {
+      if (conn && conn.open) {
+        conn.send(payload);
+      }
+    }
+
+    function attachConnection(dataConn) {
+      conn = dataConn;
+      conn.on('open', () => {
+        statusEl.textContent = 'Connected to 2P co-op partner!';
+        remotePlayerGroup.visible = true;
+        sendPeerData({ type: 'map', map: currentMap });
+      });
+      conn.on('data', (msg) => {
+        if (!msg || !msg.type) return;
+        if (msg.type === 'map' && msg.map) {
+          buildMap(msg.map, false);
+        } else if (msg.type === 'pose') {
+          remotePlayerGroup.visible = true;
+          remoteHead.position.set(msg.hx, msg.hy, msg.hz);
+          remoteHandL.position.set(msg.lx, msg.ly, msg.lz);
+          remoteHandR.position.set(msg.rx, msg.ry, msg.rz);
+        } else if (msg.type === 'shot') {
+          const w = weapons.find((item) => item.id === msg.weaponId) || weapons[0];
+          playGunshotSound(w, 0.85);
+          remoteFlash.intensity = w.flashIntensity * 0.85;
+          remoteFlashTimer = w.flashTime;
+          entityTarget.set(msg.px, 0, msg.pz);
+        }
+      });
+      conn.on('close', () => {
+        statusEl.textContent = 'Partner disconnected.';
+        remotePlayerGroup.visible = false;
+      });
+    }
+
+    document.getElementById('host-btn').addEventListener('click', () => {
+      if (peer) peer.destroy();
+      const shortCode = randomCode();
+      codeInput.value = shortCode;
+      statusEl.textContent = `Creating room ${shortCode}...`;
+
+      peer = new Peer(`HMVR-${shortCode}`);
+      peer.on('open', () => {
+        statusEl.textContent = `Room Code: ${shortCode} — Waiting for Player 2...`;
+      });
+      peer.on('connection', (incoming) => {
+        attachConnection(incoming);
+      });
+      peer.on('error', (err) => {
+        statusEl.textContent = `Host error: ${err.type || 'try again'}`;
+      });
+    });
+
+    document.getElementById('join-btn').addEventListener('click', () => {
+      const targetCode = codeInput.value.trim().toUpperCase();
+      if (targetCode.length < 3) {
+        statusEl.textContent = 'Enter a room code first.';
+        return;
+      }
+      if (peer) peer.destroy();
+      statusEl.textContent = `Joining ${targetCode}...`;
+
+      peer = new Peer();
+      peer.on('open', () => {
+        const outgoing = peer.connect(`HMVR-${targetCode}`);
+        attachConnection(outgoing);
+      });
+      peer.on('error', (err) => {
+        statusEl.textContent = `Join error: ${err.type || 'check code'}`;
+      });
+    });
+
+    // --- FIRING & CONTROLS ---
+    let muzzleTimer = 0;
+    let recoilOffset = 0;
+    let recoilPitch = 0;
+    let canShoot = true;
+    const raycaster = new THREE.Raycaster();
+
+    function fireCurrentWeapon() {
+      if (!canShoot) return;
+      const w = getActiveWeapon();
+      canShoot = false;
+      setTimeout(() => { canShoot = true; }, w.cooldown);
+
+      playGunshotSound(w, 1.0);
+
+      muzzleLight.intensity = w.flashIntensity;
+      muzzleFlashMesh.visible = true;
+      muzzleTimer = w.flashTime;
+
+      recoilOffset = w.recoilPos;
+      recoilPitch = w.recoilPitch;
+
+      const gp = controller1.userData.gamepad;
+      if (gp && gp.hapticActuators && gp.hapticActuators[0]) {
+        gp.hapticActuators[0].pulse(1.0, 95);
+      }
+
+      entityTarget.copy(playerRig.position);
+      sendPeerData({
+        type: 'shot',
+        weaponId: w.id,
+        px: playerRig.position.x,
+        pz: playerRig.position.z
+      });
+
+      const origin = new THREE.Vector3();
+      const dir = new THREE.Vector3(0, 0, -1);
+      gunPivot.getWorldPosition(origin);
+      dir.applyQuaternion(gunPivot.quaternion).normalize();
+
+      raycaster.set(origin, dir);
+      const hits = raycaster.intersectObject(entityBody);
+      if (hits.length > 0) {
+        entityStunTimer = 1.6;
+        entityGroup.position.addScaledVector(dir, 1.5);
+        awardCredits(25);
+      }
+    }
+
+    let armMoveEnabled = true;
+    const prevBtn4 = [false, false];
+    const prevBtn5 = [false, false];
+    const prevLocalPos = [new THREE.Vector3(), new THREE.Vector3()];
+    const hasPrevPos = [false, false];
+
+    [controller0, controller1].forEach((ctrl) => {
+      ctrl.addEventListener('connected', (e) => {
+        ctrl.userData.gamepad = e.data.gamepad;
+      });
+    });
+
+    controller1.addEventListener('selectstart', fireCurrentWeapon);
+
+    // --- COLLISION & LOCOMOTION ---
+    const playerVelocity = new THREE.Vector3();
+    const clock = new THREE.Clock();
+
+    function resolveWallCollisions() {
+      for (const b of colliders) {
+        if (
+          playerRig.position.x > b.minX &&
+          playerRig.position.x < b.maxX &&
+          playerRig.position.z > b.minZ &&
+          playerRig.position.z < b.maxZ
+        ) {
+          const dL = Math.abs(playerRig.position.x - b.minX);
+          const dR = Math.abs(playerRig.position.x - b.maxX);
+          const dT = Math.abs(playerRig.position.z - b.minZ);
+          const dB = Math.abs(playerRig.position.z - b.maxZ);
+          const m = Math.min(dL, dR, dT, dB);
+          if (m === dL) playerRig.position.x = b.minX;
+          else if (m === dR) playerRig.position.x = b.maxX;
+          else if (m === dT) playerRig.position.z = b.minZ;
+          else playerRig.position.z = b.maxZ;
+        }
+      }
+    }
+
+    buildMap('bedroom', false);
+
+    document.querySelectorAll('button.btn[data-map]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        buildMap(btn.dataset.map, true);
+      });
+    });
+
+    let netSyncAccum = 0;
+    const tmpHeadPos = new THREE.Vector3();
+    const tmpLeftPos = new THREE.Vector3();
+    const tmpRightPos = new THREE.Vector3();
+
+    // --- MAIN LOOP ---
+    renderer.setAnimationLoop(() => {
+      const dt = Math.min(clock.getDelta(), 0.05);
+
+      [controller0, controller1].forEach((ctrl, idx) => {
+        const gp = ctrl.userData.gamepad;
+        if (gp && gp.buttons) {
+          if (gp.buttons[4]) {
+            const p4 = gp.buttons[4].pressed;
+            if (p4 && !prevBtn4[idx]) armMoveEnabled = !armMoveEnabled;
+            prevBtn4[idx] = p4;
+          }
+          if (gp.buttons[5]) {
+            const p5 = gp.buttons[5].pressed;
+            if (p5 && !prevBtn5[idx]) cycleUnlockedGun();
+            prevBtn5[idx] = p5;
+          }
+        }
+      });
+
+      // Grip-free Gorilla Tag arm-swing locomotion
+      [controller0, controller1].forEach((ctrl, idx) => {
+        const currLocal = ctrl.position.clone();
+        if (armMoveEnabled && hasPrevPos[idx]) {
+          const deltaLocal = currLocal.clone().sub(prevLocalPos[idx]);
+          const speed = deltaLocal.length() / Math.max(dt, 0.016);
+          if (speed > 0.35) {
+            const worldPush = deltaLocal
+              .applyQuaternion(playerRig.quaternion)
+              .multiplyScalar(-1 / Math.max(dt, 0.016));
+            playerVelocity.x = THREE.MathUtils.lerp(playerVelocity.x, worldPush.x * 1.15, 0.35);
+            playerVelocity.z = THREE.MathUtils.lerp(playerVelocity.z, worldPush.z * 1.15, 0.35);
+            if (worldPush.y > 0.8 && playerRig.position.y <= 0.05) {
+              playerVelocity.y = Math.min(worldPush.y * 1.15, 4.8);
+            }
+          }
+        }
+        prevLocalPos[idx].copy(currLocal);
+        hasPrevPos[idx] = true;
+      });
+
+      playerVelocity.y -= 13.5 * dt;
+      playerRig.position.addScaledVector(playerVelocity, dt);
+
+      if (playerRig.position.y <= 0) {
+        playerRig.position.y = 0;
+        playerVelocity.y = 0;
+        playerVelocity.x *= Math.pow(0.04, dt);
+        playerVelocity.z *= Math.pow(0.04, dt);
+      }
+
+      resolveWallCollisions();
+
+      // Weapon weight lag & recoil
+      const w = getActiveWeapon();
+      const tPos = new THREE.Vector3();
+      const tQuat = new THREE.Quaternion();
+      controller1.getWorldPosition(tPos);
+      controller1.getWorldQuaternion(tQuat);
+
+      recoilOffset = THREE.MathUtils.lerp(recoilOffset, 0, dt * 14);
+      recoilPitch = THREE.MathUtils.lerp(recoilPitch, 0, dt * 12);
+
+      tPos.add(new THREE.Vector3(0, 0, recoilOffset).applyQuaternion(tQuat));
+      tQuat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), recoilPitch));
+
+      gunPivot.position.lerp(tPos, 1 - Math.exp(-w.lagPos * dt));
+      gunPivot.quaternion.slerp(tQuat, 1 - Math.exp(-w.lagRot * dt));
+
+      if (muzzleTimer > 0) {
+        muzzleTimer -= dt;
+        if (muzzleTimer <= 0) {
+          muzzleLight.intensity = 0;
+          muzzleFlashMesh.visible = false;
+        }
+      }
+
+      if (remoteFlashTimer > 0) {
+        remoteFlashTimer -= dt;
+        if (remoteFlashTimer <= 0) remoteFlash.intensity = 0;
+      }
+
+      // Sync local head & controller world positions (~20 Hz)
+      netSyncAccum += dt;
+      if (netSyncAccum >= 0.05 && conn && conn.open) {
+        netSyncAccum = 0;
+        camera.getWorldPosition(tmpHeadPos);
+        controller0.getWorldPosition(tmpLeftPos);
+        controller1.getWorldPosition(tmpRightPos);
+        sendPeerData({
+          type: 'pose',
+          hx: tmpHeadPos.x, hy: tmpHeadPos.y, hz: tmpHeadPos.z,
+          lx: tmpLeftPos.x, ly: tmpLeftPos.y, lz: tmpLeftPos.z,
+          rx: tmpRightPos.x, ry: tmpRightPos.y, rz: tmpRightPos.z
+        });
+      }
+
+      // Horror entity AI
+      if (entityStunTimer > 0) {
+        entityStunTimer -= dt;
+      } else {
+        const toTarget = new THREE.Vector3().subVectors(entityTarget, entityGroup.position);
+        toTarget.y = 0;
+        const dist = toTarget.length();
+        const bound = currentMap === 'bedroom' ? 5.5 : currentMap === 'house' ? 11 : 15;
+        if (dist > 0.8) {
+          toTarget.normalize();
+          const speed = dist < 12 ? 3.3 : 1.7;
+          entityGroup.position.addScaledVector(toTarget, speed * dt);
+          entityGroup.lookAt(entityTarget.x, 0, entityTarget.z);
+        } else {
+          entityTarget.set((Math.random() - 0.5) * bound * 2, 0, (Math.random() - 0.5) * bound * 2);
+        }
+
+        if (entityGroup.position.distanceTo(playerRig.position) < 1.15) {
+          buildMap(currentMap, false);
+        }
+      }
+
+      renderer.render(scene, camera);
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
